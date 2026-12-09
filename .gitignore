@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.venv/
+_to_delete/
+# Cesium (Build/Cesium élagué) : téléchargé par tools/fetch_cesium.py, inclus dans la wheel mais pas dans git
+src/pysrv_ext_cesium/cesium/
+src/pysrv_ext_cesium/cesium.tmp/
+src/pysrv_ext_cesium/cesium.old/

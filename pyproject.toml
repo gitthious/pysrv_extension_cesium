@@ -1,0 +1,46 @@
+# Métadonnées et construction de pysrv-ext-cesium : tout est ici, comme pour pysrvgui (pas de setup.cfg).
+[build-system]
+requires = ["setuptools >= 69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pysrv-ext-cesium"
+version = "0.1"
+description = "Extension CesiumJS pour pysrvgui : globe 3D hors ligne"
+readme = "readme.md"
+authors = [{ name = "Thierry Hervé" }]
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "pysrvgui >= 0.24",       # Widget, PluginLoader, ThemeManager, RevalidatedStaticFiles, contrôle d'hôte (S2)
+    "pysrv-ext-geo >= 0.1",   # formes en (x, y), contrat commun des cartes
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest",
+    "httpx",
+]
+
+# Découverte automatique par pysrv.main.load_extensions
+[project.entry-points."pysrv.extensions"]
+cesium = "pysrv_ext_cesium.extension:CesiumExtension"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+packages = ["pysrv_ext_cesium"]
+
+# CesiumJS (Build/Cesium élagué, téléchargé par tools/fetch_cesium.py) fait partie du paquet installé
+[tool.setuptools.package-data]
+pysrv_ext_cesium = ["cesium/**/*"]
+
+# Ni pysrvgui ni pysrv-ext-geo ne sont publiés : uv les prend dans les dépôts voisins.
+[tool.uv.sources]
+pysrvgui = { path = "../pysrvgui", editable = true }
+pysrv-ext-geo = { path = "../pysrv_extension_geo", editable = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "src"]
+# Doctests des modules sans navigateur (globe3D a besoin de Brython)
+addopts = "--doctest-modules --ignore=src/pysrv_ext_cesium/globe3D.py --ignore=src/pysrv_ext_cesium/cesium"
+markers = ["browser: tests dans Chromium (Playwright), lancés avec -m browser"]
