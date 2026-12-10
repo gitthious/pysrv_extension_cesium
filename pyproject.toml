@@ -19,7 +19,10 @@ dependencies = [
 [project.optional-dependencies]
 test = [
     "pytest",
-    "httpx",
+    "httpx2",        # client de test de starlette (httpx y est déprécié)
+]
+browser = [
+    "playwright",    # tests -m browser ; puis : python -m playwright install chromium
 ]
 
 # Découverte automatique par pysrv.main.load_extensions
@@ -41,6 +44,6 @@ pysrv-ext-geo = { path = "../pysrv_extension_geo", editable = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "src"]
-# Doctests des modules sans navigateur (globe3D a besoin de Brython)
-addopts = "--doctest-modules --ignore=src/pysrv_ext_cesium/globe3D.py --ignore=src/pysrv_ext_cesium/cesium"
+# Doctests des modules sans navigateur (globe3D et drawing ont besoin de Brython)
+addopts = "--doctest-modules --ignore=src/pysrv_ext_cesium/globe3D.py --ignore=src/pysrv_ext_cesium/drawing.py --ignore=src/pysrv_ext_cesium/cesium"
 markers = ["browser: tests dans Chromium (Playwright), lancés avec -m browser"]

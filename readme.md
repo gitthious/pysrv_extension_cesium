@@ -9,7 +9,7 @@ Spécification : [doc/spec-extension-cesium.md](doc/spec-extension-cesium.md).
 
 ```
 python tools/fetch_cesium.py      # télécharge Cesium 1.148.1 (une fois, ~130 Mo) et n'en garde que 14 Mo
-uv pip install -e ".[test]"       # pysrvgui et pysrv-ext-geo pris dans les dépôts voisins
+uv pip install -e ".[test,browser]"       # pysrvgui et pysrv-ext-geo pris dans les dépôts voisins
 ```
 
 CesiumJS n'est pas dans git : `tools/fetch_cesium.py` installe `Build/Cesium` (sans
@@ -28,12 +28,13 @@ L'extension est découverte automatiquement (entry point `pysrv.extensions`). El
 
 ```python
 from pysrv_ext_cesium import CesiumGlobe
-from pysrv_ext_geo import BoundingBoxInput, bind_shape
+from pysrv_ext_geo import BoundingBoxInput, PolygonInput, bind_shape
 
-globe = CesiumGlobe(center=(2.35, 48.85), altitude=8_000_000)    # (x, y) = (lon, lat)
+globe = CesiumGlobe(center=(2.35, 48.85), altitude=8_000_000,     # (x, y) = (lon, lat)
+                    polygone_bounding_box=True)
 globe.subscribe_view(lambda view: print(view))   # View(x, y, altitude, heading, pitch)
 globe.fly_to((4.84, 45.76), altitude=200_000)
-bind_shape(globe, BoundingBoxInput("Emprise"))   # même contrat que LeafletMap
+bind_shape(globe, BoundingBoxInput("Emprise"), PolygonInput("Polygone"))   # même contrat que LeafletMap
 ```
 
 - Le globe se construit de lui-même dès qu'il est visible.
@@ -41,13 +42,24 @@ bind_shape(globe, BoundingBoxInput("Emprise"))   # même contrat que LeafletMap
   (basse résolution, livré avec Cesium), ellipsoïde lisse. `ion_token=` réactive ion.
 - Rendu à la demande (`requestRenderMode`) : pas de rendu continu globe immobile.
 - `destroy()` libère le contexte WebGL (le navigateur en limite le nombre).
-- Phase 1 : une forme donnée par programme ou par un champ lié est **affichée** ; le
-  dessin à la souris arrive en phase 2.
+- **Dessin d'emprise** (barre d'outils en haut à gauche ; outils choisis par
+  `square_bounding_box` et `polygone_bounding_box`, comme `LeafletMap`) :
+  - rectangle : clic-glisser ;
+  - polygone : un clic par sommet ; double-clic ou clic sur le premier sommet pour
+    fermer ; Échap annule, Retour arrière retire le dernier sommet ;
+  - ✎ édition : glisser une poignée (sommet ; milieu d'un côté pour ajouter un sommet),
+    ou l'intérieur de la forme pour la déplacer ;
+  - ✕ effacer.
+
+  Une forme tracée à la souris est publiée dans `shape_state` sans recadrer la vue ;
+  une forme reçue d'un champ (`update_shape`) est affichée et cadrée.
 
 ## Démo et tests
 
 ```
-cd demos && python main_globe_offline.py
+cd demos && python main_globe_offline.py     # globe hors ligne, vue, emprise saisie
+cd demos && python main_globe_emprise.py     # dessin d'emprise (rectangle, polygone)
 python -m pytest                       # tests serveur et doctests
+python -m playwright install chromium   # une fois, avant les tests navigateur
 python -m pytest -m browser            # tests dans Chromium (WebGL logiciel, réseau extérieur bloqué)
 ```

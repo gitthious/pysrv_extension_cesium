@@ -68,7 +68,7 @@ def test_fichier_absent(http):
     assert http.get(BASE_URL + 'nexiste-pas.js').status_code == 404
 
 
-@pytest.mark.parametrize('module', ['__init__.py', 'globe3D.py', 'view.py', 'assets.py'])
+@pytest.mark.parametrize('module', ['__init__.py', 'globe3D.py', 'drawing.py', '_geometry.py', 'view.py', 'assets.py'])
 def test_code_gui_servi_a_brython(http, module):
     r = http.get(f'{PYTHON_URL}/pysrv_ext_cesium/{module}')
     assert r.status_code == 200

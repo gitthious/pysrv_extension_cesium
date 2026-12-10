@@ -16,9 +16,10 @@ est un ellipsoïde lisse. Rien ne sort de la machine.
 
 Comme LeafletMap, le globe se construit dès qu'il est visible (inutile
 d'appeler build()) et respecte le contrat commun des cartes
-(pysrv_ext_geo.protocol). Le dessin à la souris arrive en phase 2 ; en
-attendant, une forme donnée par programme ou par un champ lié (bind_shape)
-est affichée.
+(pysrv_ext_geo.protocol) : une barre d'outils permet de dessiner une emprise
+rectangulaire ou polygonale, de l'éditer et de l'effacer (drawing.py) ; une
+forme donnée par programme ou par un champ lié (bind_shape) est affichée et
+la vue cadrée dessus.
 
 Rendu à la demande (requestRenderMode) : Cesium ne redessine que quand
 quelque chose change, au lieu de 60 images/s en permanence.
@@ -33,12 +34,12 @@ from pysrvgui.interactive.state import ReactiveState
 from pysrvgui.theme.manager import ThemeManager
 
 from .assets import BASE_URL, CSS_URLS, JS_URLS
+from .drawing import GlobeDrawing
 from .view import View
 
 __all__ = ['CesiumGlobe']
 
 SCENE_MODES = {'3d': 'SCENE3D', '2d': 'SCENE2D', 'columbus': 'COLUMBUS_VIEW'}
-SHAPE_COLOR = '#3388ff'           # même bleu que les formes de Leaflet
 RESIZE_DEBOUNCE_MS = 100
 FIT_MARGIN = 0.15                 # marge autour d'une forme cadrée (fraction de sa taille)
 NATURAL_EARTH_CREDIT = 'Natural Earth II'
@@ -51,6 +52,8 @@ class CesiumGlobe(Widget, html.DIV):
     - center (x, y), altitude (m), heading, pitch (degrés) : vue initiale ;
     - scene_mode : '3d', '2d' ou 'columbus' ;
     - home_button, scene_mode_picker, fullscreen_button, navigation_help : contrôles ;
+    - square_bounding_box : outil rectangle -> BoundingBox ;
+    - polygone_bounding_box : outil polygone -> Polygon ;
     - ion_token : jeton Cesium ion (None : ion désactivé, logo masqué).
 
     États réactifs : `view_state` (View), `shape_state` (BoundingBox, Polygon
@@ -66,7 +69,8 @@ class CesiumGlobe(Widget, html.DIV):
 
     def __init__(self, center=(0.0, 30.0), altitude=20_000_000, heading=0.0, pitch=-90.0,
                  scene_mode='3d', home_button=True, scene_mode_picker=True,
-                 fullscreen_button=True, navigation_help=False, ion_token=None, **kwargs):
+                 fullscreen_button=True, navigation_help=False,
+                 square_bounding_box=True, polygone_bounding_box=False, ion_token=None, **kwargs):
         if scene_mode not in SCENE_MODES:
             raise ValueError(f"scene_mode : {', '.join(SCENE_MODES)} (reçu {scene_mode!r})")
         CesiumGlobe._count += 1
@@ -81,18 +85,26 @@ class CesiumGlobe(Widget, html.DIV):
         self.fullscreen_button = fullscreen_button
         self.navigation_help = navigation_help
         self.ion_token = ion_token
+        self.tools = tuple(t for t, on in (('rectangle', square_bounding_box),
+                                           ('polygon', polygone_bounding_box)) if on)
 
         self.viewer = None
+        self.drawing = None
+        self._toolbar = None
         self._building = False
         self._resize_timer = None
-        self._shape_entity = None
         self._displayed = None           # forme affichée (ou à afficher à la construction)
         self._pending_fly = None
 
         x, y = center
         self.view_state = ReactiveState(View(x, y, altitude, heading, pitch))
-        self.tool_state = ReactiveState('rectangle')
+        self.tool_state = ReactiveState(self.tools[0] if self.tools else 'rectangle')
         self.shape_state = ReactiveState(None)      # BoundingBox, Polygon ou None
+
+        # Pendant un tracé ou une édition à la souris, les mises à jour venues
+        # de l'extérieur (champ de saisie...) sont ignorées : ce sont des échos
+        # du globe lui-même (comme pour LeafletMap).
+        self._is_map_interacting = False
 
     def _post_init(self):
         super()._post_init()
@@ -152,6 +164,10 @@ class CesiumGlobe(Widget, html.DIV):
         window.document.getElementById(self.map_id).cesiumViewer = self.viewer
 
         self.viewer.camera.moveEnd.addEventListener(self._on_move_end)
+        self.drawing = GlobeDrawing(self.viewer, on_change=self._on_drawn, on_state=self._on_drawing_state,
+                                    tools=self.tools)
+        if self.tools:
+            self._build_toolbar()
         self._building = False
 
         fly = self._pending_fly
@@ -192,10 +208,15 @@ class CesiumGlobe(Widget, html.DIV):
         if getattr(self, '_resize_observer', None) is not None:
             self._resize_observer.disconnect()
             self._resize_observer = None
+        if self.drawing is not None:
+            self.drawing.destroy()
+            self.drawing = None
+        if self._toolbar is not None:
+            self._toolbar.remove()
+            self._toolbar = None
         if self.viewer is not None and not self.viewer.isDestroyed():
             self.viewer.destroy()
         self.viewer = None
-        self._shape_entity = None
         self._building = False
 
     # ------------------------------------------------------------------
@@ -274,45 +295,78 @@ class CesiumGlobe(Widget, html.DIV):
         })
 
     # ------------------------------------------------------------------
-    # Formes (affichage ; le dessin à la souris arrive en phase 2)
+    # Formes et dessin
     # ------------------------------------------------------------------
 
     def update_shape(self, shape, force_update=False):
         """
         Affiche *shape* (BoundingBox ou Polygon) sur le globe et cadre la vue
-        dessus ; None l'efface. Sans effet si c'est déjà la forme affichée,
-        sauf force_update. Comme pour LeafletMap, shape_state n'est pas
-        modifié : il ne suit que les formes venues du globe (et `shape = …`).
+        dessus ; None l'efface. Sans effet pendant un tracé ou une édition à la
+        souris, ou si c'est déjà la forme affichée, sauf force_update. Comme
+        pour LeafletMap, shape_state n'est pas modifié : il ne suit que les
+        formes venues du globe (et `shape = …`).
         """
         if not isinstance(shape, (BoundingBox, Polygon)):
             shape = None
-        if not force_update and self._is_drawn(shape):
+        if not force_update and (self._is_map_interacting or self._is_drawn(shape)):
             return
         self._displayed = shape
-        if self.viewer is None:          # globe pas encore construit :
+        if self.drawing is None:         # globe pas encore construit :
             return                       # la forme sera affichée à la construction
-        Cesium = window.Cesium
-        if self._shape_entity is not None:
-            self.viewer.entities.remove(self._shape_entity)
-            self._shape_entity = None
+        self.drawing.set_shape(shape)
         if shape is not None:
-            color = Cesium.Color.fromCssColorString(SHAPE_COLOR)
-            style = {'material': color.withAlpha(0.2), 'outline': True, 'outlineColor': color,
-                     'outlineWidth': 2, 'height': 0}
-            if isinstance(shape, BoundingBox):
-                style['coordinates'] = Cesium.Rectangle.fromDegrees(shape.xmin, shape.ymin,
-                                                                     shape.xmax, shape.ymax)
-                entity = {'rectangle': style}
-            else:
-                flat = [v for point in shape for v in point]
-                style['hierarchy'] = Cesium.Cartesian3.fromDegreesArray(flat)
-                entity = {'polygon': style}
-            self._shape_entity = self.viewer.entities.add(entity)
             self.fit(shape)
-        self.viewer.scene.requestRender()
+
+    def _on_drawn(self, shape):
+        """Forme tracée ou modifiée à la souris -> shape_state (sans recadrer la vue)."""
+        self._displayed = shape
+        self.shape_state.value = shape
+
+    def _on_drawing_state(self):
+        drawing = self.drawing
+        if drawing is None:
+            return
+        self._is_map_interacting = drawing.interacting
+        if drawing.mode is not None and drawing.mode != self.tool_state.value:
+            self.tool_state.value = drawing.mode
+        if self._toolbar is not None:
+            for button in self._toolbar.select('button'):
+                tool = button.attrs['data-tool']
+                active = drawing.editing if tool == 'edit' else drawing.mode == tool
+                if active:
+                    button.classList.add('active')
+                else:
+                    button.classList.remove('active')
+
+    def _build_toolbar(self):
+        """Barre d'outils de dessin, superposée au globe en haut à gauche."""
+        buttons = []
+        for tool, icon, title in (('rectangle', '▭', "Dessiner une emprise rectangulaire (glisser)"),
+                                  ('polygon', '⬠', "Dessiner un polygone (clic par sommet ; "
+                                                   "double-clic pour finir, Échap pour annuler)"),
+                                  ('edit', '✎', "Modifier la forme (poignées, ou glisser l'intérieur)"),
+                                  ('delete', '✕', "Effacer la forme")):
+            if tool in ('rectangle', 'polygon') and tool not in self.tools:
+                continue
+            button = html.BUTTON(icon, title=title, type='button', Class=f'globe-tool globe-draw-{tool}')
+            button.attrs['data-tool'] = tool
+            button.bind('click', lambda evt, tool=tool: self._on_tool_button(tool))
+            buttons.append(button)
+        self._toolbar = html.DIV(buttons, Class='globe-toolbar')
+        self <= self._toolbar
+
+    def _on_tool_button(self, tool):
+        if self.drawing is None:
+            return
+        if tool == 'edit':
+            self.drawing.toggle_edit()
+        elif tool == 'delete':
+            self.drawing.delete()
+        else:
+            self.drawing.start(tool)
 
     def _is_drawn(self, shape):
-        """Vrai si *shape* est déjà la forme affichée (écho d'un champ lié)."""
+        """Vrai si *shape* est déjà la forme affichée (écho d'un champ lié ou du globe)."""
         current = self._displayed
         if shape is None or current is None:
             return shape is None and current is None
@@ -358,6 +412,32 @@ ThemeManager.define_widget('.cesium-globe', {
     'height': '100%',
     'min-width': '400px',
     'min-height': '400px',
+})
+# Barre d'outils de dessin, au thème de l'appli
+ThemeManager.define_widget('.cesium-globe .globe-toolbar', {
+    'position': 'absolute',
+    'top': '6px',
+    'left': '6px',
+    'z-index': '2',
+    'display': 'flex',
+    'flex-direction': 'column',
+    'gap': '4px',
+})
+ThemeManager.define_widget('.cesium-globe .globe-tool', {
+    'width': '32px',
+    'height': '32px',
+    'font-size': '18px',
+    'line-height': '1',
+    'cursor': 'pointer',
+    'border-radius': 'var(--radius-md, 4px)',
+    'border': '1px solid var(--border-color, #888)',
+    'background': 'var(--bg-panel, #fff)',
+    'color': 'var(--color-text, #222)',
+    'box-shadow': 'var(--shadow-sm, none)',
+})
+ThemeManager.define_widget('.cesium-globe .globe-tool.active', {
+    'background': 'var(--color-primary, #3388ff)',
+    'color': '#fff',
 })
 # Sans Cesium ion, son logo n'a pas lieu d'être (les crédits des données restent).
 # !important : la feuille de Cesium, hors couche CSS, l'emporterait sinon.

@@ -1,7 +1,7 @@
 """
 Tests navigateur des démos (Chromium piloté par Playwright).
 
-    pip install playwright && playwright install chromium
+    uv pip install -e ".[test,browser]" && python -m playwright install chromium
     python -m pytest tests -m browser
 
 pysrvgui doit être importable (installé, ou son dossier src/ dans PYTHONPATH).
@@ -62,9 +62,26 @@ def _read(path, tail=60):
         return ''.join(f.readlines()[-tail:])
 
 
+def _playwright(config):
+    """
+    Module playwright.sync_api. Absent : les tests sont sautés, sauf s'ils ont
+    été demandés (-m browser) : échec avec la marche à suivre, plutôt que des
+    tests « skipped » qu'on prendrait pour un succès.
+    """
+    try:
+        import playwright.sync_api as pw
+        return pw
+    except ImportError:
+        message = ("Playwright n'est pas installé : uv pip install -e \".[test,browser]\" "
+                   "puis python -m playwright install chromium")
+        if 'browser' in (config.getoption('-m') or ''):
+            pytest.fail(message, pytrace=False)
+        pytest.skip(message)
+
+
 @pytest.fixture(scope='session')
-def browser():
-    pw = pytest.importorskip('playwright.sync_api')
+def browser(request):
+    pw = _playwright(request.config)
     with pw.sync_playwright() as p:
         exe = os.environ.get('PYSRV_CHROMIUM')
         # WebGL logiciel (SwiftShader) : le globe s'affiche aussi sans carte graphique

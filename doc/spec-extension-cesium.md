@@ -5,6 +5,7 @@
 *Version 3 — 06/12/2026 — points ouverts tranchés : `pysrvcommons.bbox` supprimé, geographiclib suit `shapes.py`, antiméridien accepté, dépôt `pysrv_extension_geo` ; spec rangée dans `pysrv_extension_geo/doc/`*
 *Version 4 — 06/12/2026 — phase 0 réalisée (§ 11) ; précisions issues de la réalisation : DMS strict, surface exacte des emprises, import de geographiclib sous Brython*
 *Version 5 — 09/12/2026 — phase 1 réalisée (§ 11.2) : extension `pysrv_extension_cesium` v0.1, globe hors ligne*
+*Version 6 — 09/12/2026 — phase 2 réalisée (§ 11.3) : dessin d'emprise sur le globe ; contrat commun vérifié sur les deux cartes*
 
 ## 0. Décisions (06/12/2026)
 
@@ -273,8 +274,8 @@ Pas d'outil fourni : une page `doc/preparer-les-donnees.md` dans `pysrv_extensio
 | Phase | Contenu |
 |---|---|
 | 0 — `pysrv_ext_geo` | **Faite le 06/12/2026**, voir § 11.1. |
-| 1 — Globe minimal | **Faite le 09/12/2026**, voir § 11.2. Reste : test sous Windows. |
-| 2 — Dessin | `drawing.py` (rectangle, polygone, édition, suppression), protocole commun respecté, démo `main_globe_emprise.py`, tests navigateur. |
+| 1 — Globe minimal | **Faite le 09/12/2026**, voir § 11.2. Démo vérifiée à la main sous Windows (Firefox) le 09/12/2026. |
+| 2 — Dessin | **Faite le 09/12/2026**, voir § 11.3. |
 | 3 — Données | Serveur GeoPackage / MBTiles / dossiers dans `pysrv_ext_geo` ; `layers.py` ; `doc/preparer-les-donnees.md`. |
 | 4 — Finitions | Géocodeur optionnel, bascule 2D/3D, mesure de la taille de l'archive hors ligne avec Cesium. |
 
@@ -327,7 +328,40 @@ Constats :
 - Un `fit` qui en interrompt un autre (saisie rapide) : c'est bien le dernier qui gagne, mais `view_state` n'est mis à jour qu'à la fin du vol (≈ 1 s, plus en rendu logiciel).
 - `Splitter(orientation='horizontal')` empile les panneaux (poignée horizontale) ; pour un panneau à gauche du globe : `orientation='vertical'`. La démo Leaflet `main_interactive_state.py` utilise `'horizontal'` : à vérifier si c'est voulu.
 
+### 11.3 Phase 2 : ce qui a été fait (09/12/2026)
+
+`pysrv_extension_cesium` :
+
+| Fichier | Rôle |
+|---|---|
+| `drawing.py` | `GlobeDrawing` : `ScreenSpaceEventHandler` (appui, relâchement, déplacement, clic, double-clic) et clavier. Trois entités permanentes (surface de rectangle, surface de polygone, contour) dont la géométrie est une `CallbackProperty` recalculée **seulement quand l'état Python change** : la même paire sert au tracé, à l'édition et à l'affichage, sans clignotement. Contour d'une emprise en lignes de rhumb (bords sur les parallèles), d'un polygone en géodésiques. Point au sol par `globe.pick` (relief compris), sinon `pickEllipsoid`. |
+| `_geometry.py` | Sans navigateur, avec doctests : `bbox_from_corners` (plus de 180° de large = à cheval sur l'antiméridien ; simple clic = rien), `delta_lon`, `rectangle_ring` (bords découpés tous les 45°). |
+| `globe3D.py` | Barre d'outils pysrvgui en haut à gauche (▭ rectangle, ⬠ polygone, ✎ édition, ✕ effacer), au thème de l'appli, bouton actif signalé. Paramètres `square_bounding_box` (défaut vrai) et `polygone_bounding_box` (défaut faux), comme `LeafletMap`. Forme tracée → `shape_state` **sans recadrer** ; forme reçue (`update_shape`) → affichée et **cadrée**. `_is_map_interacting` : les échos des champs sont ignorés pendant un tracé ou un glissement. `tool_state` suit l'outil armé. |
+| `demos/main_globe_emprise.py` | Globe + `BoundingBoxInput` + `PolygonInput` reliés par `bind_shape` : exactement le câblage de la démo Leaflet. |
+
+Gestes (§ 8) : rectangle par clic-glisser (navigation suspendue tant que l'outil est armé) ; polygone sommet par sommet (la forme partielle est publiée à chaque sommet, comme Leaflet), fermeture par double-clic ou clic à moins de 12 px du premier sommet, Échap annule (la forme précédente revient), Retour arrière retire le dernier sommet ; édition : coins de l'emprise (coin opposé fixe), sommets et milieux des côtés du polygone (un milieu tiré crée un sommet), glissement de l'intérieur pour déplacer la forme (refusé s'il sortirait de ±90°) ; effacer → `shape_state = None`.
+
+Tests :
+
+| Suite | Résultat |
+|---|---|
+| Serveur et doctests (dont `_geometry.py`) | 22 réussis |
+| Navigateur, dessin (`test_drawing.py`) : **contrat commun** vérifié sous Brython sur `CesiumGlobe` ; rectangle en (x, y) sans recadrage et navigation rétablie ; simple clic sans effet ; polygone sommet par sommet et fermeture sur le premier sommet ; double-clic sans sommet en double ; Retour arrière et Échap ; édition d'un coin puis déplacement (largeur conservée) ; ajout d'un sommet par un milieu ; suppression ; champ → globe cadré puis édition à la souris | 10 réussis |
+| Navigateur, démo hors ligne (`test_demos.py`) | 4 réussis |
+| `pysrv_extension_leaflet` navigateur, dont le **contrat commun** vérifié sous Brython sur `LeafletMap` (nouveau test) | 6 réussis |
+| `pysrv_extension_geo` | 46 réussis |
+
+Aucune requête hors de la machine dans tous ces scénarios.
+
+Particularités de Brython rencontrées :
+
+- `==` entre deux objets JavaScript (ici des entités Cesium) lève une erreur (`JSObj.__eq__`) : comparer leurs identifiants (`entity.id`).
+- `Cesium.Color.WHITE` est vu comme une fonction : construire la couleur (`Color.fromCssColorString`).
+- `__BRYTHON__.runPythonSource(source)` exécute du Python dans la page : c'est ainsi que les tests vérifient le contrat sur les vraies classes.
+
+Recadrage non fait sur la capture Windows du 09/12 (Firefox) : non reproduit sous Chromium, y compris en tapant `8, 12, 9, 13` caractère par caractère ; à revoir si ça se reproduit sans déplacement du globe.
+
 ## 12. Points ouverts
 
-- Vérification du contrat commun sur `LeafletMap` : `missing_members` ne peut pas importer la classe côté serveur (elle dépend de `browser`) ; à faire dans un test navigateur, avec `CesiumGlobe` en phase 2.
-- Tests navigateur sous Windows (seulement exécutés sous Linux), en particulier les types MIME des workers de Cesium.
+- Tests navigateur automatiques sous Windows (exécutés seulement sous Linux ; sous Windows, démo du globe vérifiée à la main le 09/12/2026, types MIME compris).
+- Démo du dessin (`main_globe_emprise.py`) à essayer sous Windows / Firefox.

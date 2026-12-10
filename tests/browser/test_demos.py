@@ -49,7 +49,7 @@ def test_champ_affiche_la_forme_sur_le_globe(open_demo):
         field.fill(text)
         field.dispatch_event('input')
         page.wait_for_timeout(300)
-        assert page.evaluate(f"() => {VIEWER}.entities.values.length") == 1
+        assert page.evaluate(f"() => {VIEWER}.entities.values.filter(e => e.show && e.rectangle).length") == 1
     # La vue est recadrée sur la dernière forme (centre proche de 180°), à la fin du vol
     page.wait_for_function(
         "() => { const m = document.querySelector('pre.globe-view').textContent.match(/x=(-?[0-9.]+)/);"
