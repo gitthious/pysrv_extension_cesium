@@ -59,7 +59,8 @@ bind_shape(globe, BoundingBoxInput("Emprise"), PolygonInput("Polygone"))   # mê
 ```
 cd demos && python main_globe_offline.py     # globe hors ligne, vue, emprise saisie
 cd demos && python main_globe_emprise.py     # dessin d'emprise (rectangle, polygone)
-python -m pytest                       # tests serveur et doctests
-python -m playwright install chromium   # une fois, avant les tests navigateur
-python -m pytest -m browser            # tests dans Chromium (WebGL logiciel, réseau extérieur bloqué)
+python -m pytest                             # tests serveur et doctests
+python -m playwright install chromium        # une fois, avant les tests navigateur
+python -m pytest -m browser                  # tests dans Chromium (WebGL logiciel, réseau extérieur bloqué)
+python -m pytest -m "browser or not browser" # Pour tout lancer d'un coup
 ```
