@@ -16,5 +16,8 @@ if is_brython_environment():
     # Le widget n'est chargé qu'au premier usage (une requête par module sous Brython).
     __getattr__, __dir__, __all__ = lazy_exports(__name__, {
         'CesiumGlobe': '.globe3D',
+        'NaturalEarth': '.base_layers',
     })
     __all__ = __all__ + ['View']
+else:
+    from .base_layers import NaturalEarth

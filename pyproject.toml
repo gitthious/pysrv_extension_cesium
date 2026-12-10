@@ -45,5 +45,5 @@ pysrv-ext-geo = { path = "../pysrv_extension_geo", editable = true }
 [tool.pytest.ini_options]
 testpaths = ["tests", "src"]
 # Doctests des modules sans navigateur (globe3D et drawing ont besoin de Brython)
-addopts = "--doctest-modules --ignore=src/pysrv_ext_cesium/globe3D.py --ignore=src/pysrv_ext_cesium/drawing.py --ignore=src/pysrv_ext_cesium/cesium"
+addopts = "--doctest-modules --ignore=src/pysrv_ext_cesium/globe3D.py --ignore=src/pysrv_ext_cesium/drawing.py --ignore=src/pysrv_ext_cesium/layers_adapter.py --ignore=src/pysrv_ext_cesium/cesium"
 markers = ["browser: tests dans Chromium (Playwright), lancés avec -m browser"]

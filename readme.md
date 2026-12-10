@@ -53,12 +53,23 @@ bind_shape(globe, BoundingBoxInput("Emprise"), PolygonInput("Polygone"))   # mê
 
   Une forme tracée à la souris est publiée dans `shape_state` sans recadrer la vue ;
   une forme reçue d'un champ (`update_shape`) est affichée et cadrée.
+- **Couches de données** (`layers=[...]`, `add_layer`, `remove_layer`, `globe.layers`) :
+  tuiles, objets et relief de `pysrv_ext_geo.layers`, réglables avec
+  `LayerPanel(globe)` ; démo `demos/main_donnees_globe.py`. Le fond Natural Earth II
+  est la première couche (`globe.base`, interrupteur et opacité dans le panneau) ;
+  `base=None` : pas de fond, `base=<couche d'images>` : un autre fond.
 
 ## Démo et tests
+
+`main_donnees_globe.py` lit `../pysrv_extension_geo/demos/data/ile-de-france.gpkg`
+(extrait Geofabrik, voir `pysrv_extension_geo/doc/preparer-les-donnees.md`) ou le fichier
+désigné par `PYSRV_GEO_DEMO_GPKG`. Première ouverture : indexation (≈ 1 min pour
+l'Île-de-France), état affiché dans le panneau.
 
 ```
 cd demos && python main_globe_offline.py     # globe hors ligne, vue, emprise saisie
 cd demos && python main_globe_emprise.py     # dessin d'emprise (rectangle, polygone)
+cd demos && python main_donnees_globe.py     # couches d'un extrait Geofabrik (voir ci-dessus)
 python -m pytest                             # tests serveur et doctests
 python -m playwright install chromium        # une fois, avant les tests navigateur
 python -m pytest -m browser                  # tests dans Chromium (WebGL logiciel, réseau extérieur bloqué)

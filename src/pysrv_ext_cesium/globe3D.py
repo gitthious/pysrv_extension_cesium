@@ -27,6 +27,7 @@ quelque chose change, au lieu de 60 images/s en permanence.
 from browser import window, timer, aio, html
 
 from pysrv_ext_geo.shapes import BoundingBox, Polygon
+from pysrv_ext_geo.layer_manager import LayerManager
 from pysrvgui.base.widget import Widget
 from pysrvgui.base.notify import notify
 from pysrvgui.commons.loader import PluginLoader
@@ -34,7 +35,9 @@ from pysrvgui.interactive.state import ReactiveState
 from pysrvgui.theme.manager import ThemeManager
 
 from .assets import BASE_URL, CSS_URLS, JS_URLS
+from .base_layers import NaturalEarth
 from .drawing import GlobeDrawing
+from .layers_adapter import CesiumLayers
 from .view import View
 
 __all__ = ['CesiumGlobe']
@@ -42,7 +45,6 @@ __all__ = ['CesiumGlobe']
 SCENE_MODES = {'3d': 'SCENE3D', '2d': 'SCENE2D', 'columbus': 'COLUMBUS_VIEW'}
 RESIZE_DEBOUNCE_MS = 100
 FIT_MARGIN = 0.15                 # marge autour d'une forme cadrée (fraction de sa taille)
-NATURAL_EARTH_CREDIT = 'Natural Earth II'
 
 
 class CesiumGlobe(Widget, html.DIV):
@@ -54,6 +56,11 @@ class CesiumGlobe(Widget, html.DIV):
     - home_button, scene_mode_picker, fullscreen_button, navigation_help : contrôles ;
     - square_bounding_box : outil rectangle -> BoundingBox ;
     - polygone_bounding_box : outil polygone -> Polygon ;
+    - layers : couches de pysrv_ext_geo.layers (tuiles, objets, relief) ;
+      `globe.layers` (LayerManager) les gère, LayerPanel(globe) les règle ;
+    - base : fond, en première couche (réglable dans LayerPanel comme les
+      autres) ; True : NaturalEarth() livré avec Cesium ; None : aucun fond
+      (globe bleu uni) ; ou une couche d'images ; `globe.base` ;
     - ion_token : jeton Cesium ion (None : ion désactivé, logo masqué).
 
     États réactifs : `view_state` (View), `shape_state` (BoundingBox, Polygon
@@ -70,7 +77,8 @@ class CesiumGlobe(Widget, html.DIV):
     def __init__(self, center=(0.0, 30.0), altitude=20_000_000, heading=0.0, pitch=-90.0,
                  scene_mode='3d', home_button=True, scene_mode_picker=True,
                  fullscreen_button=True, navigation_help=False,
-                 square_bounding_box=True, polygone_bounding_box=False, ion_token=None, **kwargs):
+                 square_bounding_box=True, polygone_bounding_box=False, layers=None, base=True, ion_token=None,
+                 **kwargs):
         if scene_mode not in SCENE_MODES:
             raise ValueError(f"scene_mode : {', '.join(SCENE_MODES)} (reçu {scene_mode!r})")
         CesiumGlobe._count += 1
@@ -100,6 +108,14 @@ class CesiumGlobe(Widget, html.DIV):
         self.view_state = ReactiveState(View(x, y, altitude, heading, pitch))
         self.tool_state = ReactiveState(self.tools[0] if self.tools else 'rectangle')
         self.shape_state = ReactiveState(None)      # BoundingBox, Polygon ou None
+
+        # Couches de données : mises en place quand le globe est construit
+        self.layers = LayerManager(CesiumLayers(self), started=False)
+        self.base = NaturalEarth() if base is True else (base or None)
+        if self.base is not None:
+            self.layers.add(self.base)
+        for layer in layers or ():
+            self.layers.add(layer)
 
         # Pendant un tracé ou une édition à la souris, les mises à jour venues
         # de l'extérieur (champ de saisie...) sont ignorées : ce sont des échos
@@ -137,11 +153,8 @@ class CesiumGlobe(Widget, html.DIV):
 
         Cesium = window.Cesium
         Cesium.Ion.defaultAccessToken = self.ion_token or ''
-        natural_earth = Cesium.TileMapServiceImageryProvider.fromUrl(
-            Cesium.buildModuleUrl('Assets/Textures/NaturalEarthII'),
-            {'credit': NATURAL_EARTH_CREDIT})
         self.viewer = Cesium.Viewer.new(self.map_id, {
-            'baseLayer': Cesium.ImageryLayer.fromProviderAsync(natural_earth),
+            'baseLayer': False,                  # fond : self.base, géré avec les autres couches
             'terrainProvider': Cesium.EllipsoidTerrainProvider.new(),
             'sceneMode': getattr(Cesium.SceneMode, SCENE_MODES[self.scene_mode]),
             # Rien qui parte sur le réseau : ni ion, ni Bing, ni géocodeur
@@ -178,6 +191,7 @@ class CesiumGlobe(Widget, html.DIV):
         if self._displayed is not None:
             self.update_shape(self._displayed, force_update=True)
         self._on_move_end()
+        self.layers.start()
 
     def _on_resize(self, entries, observer):
         rect = entries[0].contentRect
@@ -245,6 +259,7 @@ class CesiumGlobe(Widget, html.DIV):
         self.view_state.value = View(Math.toDegrees(position.longitude), Math.toDegrees(position.latitude),
                                      position.height, Math.toDegrees(camera.heading),
                                      Math.toDegrees(camera.pitch))
+        self.layers.view_changed()
 
     def fly_to(self, center, altitude=None, heading=None, pitch=None, duration=1.5):
         """
@@ -402,6 +417,13 @@ class CesiumGlobe(Widget, html.DIV):
 
     def subscribe_view(self, callback):
         return self.view_state.subscribe(callback)
+
+    def add_layer(self, layer):
+        """Ajoute une couche (pysrv_ext_geo.layers)."""
+        return self.layers.add(layer)
+
+    def remove_layer(self, layer):
+        self.layers.remove(layer)
 
 
 # Cesium a besoin d'une taille explicite : le globe occupe l'espace disponible.

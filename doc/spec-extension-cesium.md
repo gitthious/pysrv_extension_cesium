@@ -6,6 +6,7 @@
 *Version 4 — 06/12/2026 — phase 0 réalisée (§ 11) ; précisions issues de la réalisation : DMS strict, surface exacte des emprises, import de geographiclib sous Brython*
 *Version 5 — 09/12/2026 — phase 1 réalisée (§ 11.2) : extension `pysrv_extension_cesium` v0.1, globe hors ligne*
 *Version 6 — 09/12/2026 — phase 2 réalisée (§ 11.3) : dessin d'emprise sur le globe ; contrat commun vérifié sur les deux cartes*
+*Version 7 — 10/12/2026 — phase 3 réalisée (§ 11.4) : données locales (GeoPackage, MBTiles, dossiers), index spatial d'appoint, couches communes aux deux cartes chargées selon la vue, panneau de réglage ; décisions du 10/12 (§ 0) ; démos « données » rangées dans les dépôts des cartes*
 
 ## 0. Décisions (06/12/2026)
 
@@ -21,6 +22,9 @@
 | Dessin | Rectangles et polygones seulement, mais **phase prioritaire** (juste après le globe minimal). |
 | Préparation des données | Documentée (§ 9), pas d'outil fourni. |
 | Version de CesiumJS | **1.148.1**, archive de la release GitHub `Cesium-1.148.1.zip` (vérifiée le 09/12/2026). |
+| Index spatial (10/12/2026) | **Index R-tree d'appoint dans un fichier cache à part** pour les tables sans index (extraits Geofabrik) : construit une fois en tâche de fond, reconstruit si le GeoPackage change ; le GeoPackage n'est jamais modifié (lecture seule). Retenu pour la suite. |
+| Objets volumineux (10/12/2026) | Chargés **selon la vue** (zone visible seulement), avec **seuil de largeur de vue**, **filtre d'attribut** et **limite**, tous réglables dans l'interface (`LayerPanel`) : seuils et filtres dépendent trop de l'échelle et des données pour être figés. |
+| Couches (10/12/2026) | Décrites dans `pysrv_ext_geo.layers`, communes aux deux cartes ; un adaptateur par carte. Dossiers servis par nom (`serve_directory('relief', …)` → `/ext/geo/files/relief/`). Tuile absente : tuile transparente. Table non conforme : écartée avec avertissement. |
 | Emplacement de cette spec | `pysrv_extension_geo/doc/spec-extension-cesium.md` (copie de travail aussi dans le projet Claude « pysrvgui »). |
 
 ## 1. Objectif
@@ -139,7 +143,7 @@ L'appli déclare ce qu'elle expose (règle R1 de la spec de distribution : rien 
 from pysrv_ext_geo.server import register_geopackage, register_mbtiles, serve_directory
 register_geopackage('france', 'data/france.gpkg')        # toutes ses tables de tuiles et d'entités
 register_mbtiles('osm', 'data/osm.mbtiles')
-serve_directory('/data/terrain', 'data/terrain-rgealti')  # quantized-mesh, 3D Tiles…
+serve_directory('relief', 'data/terrain-rgealti')         # quantized-mesh, 3D Tiles… → /ext/geo/files/relief/
 ```
 
 ### 5.1 GeoPackage
@@ -149,7 +153,7 @@ Bibliothèque standard uniquement (`sqlite3`, `struct`).
 | Route | Réponse |
 |---|---|
 | `/ext/geo/gpkg/<nom>/` | catalogue JSON : tables de tuiles (grille, zooms, emprise) et d'entités (type de géométrie, SRS, emprise), lu dans `gpkg_contents`, `gpkg_tile_matrix_set`, `gpkg_tile_matrix`, `gpkg_geometry_columns` |
-| `/ext/geo/gpkg/<nom>/<table>/{z}/{x}/{y}` | tuile (PNG/JPEG/WebP selon les octets stockés) ; absente → 204 |
+| `/ext/geo/gpkg/<nom>/<table>/{z}/{x}/{y}` | tuile (PNG/JPEG/WebP selon les octets stockés) ; absente → tuile transparente (décision du 10/12) |
 | `/ext/geo/gpkg/<nom>/<table>/features?bbox=xmin,ymin,xmax,ymax&limit=…` | GeoJSON ; filtre par l'index spatial `rtree_<table>_<geom>` s'il existe |
 
 Règles :
@@ -200,6 +204,8 @@ globe.subscribe_shape(lambda shape: ...)               # même contrat que Leafl
 globe.view_state.subscribe(lambda v: ...)              # (x, y, altitude, cap, inclinaison)
 globe.fly_to((4.84, 45.76), altitude=50_000)
 ```
+
+*Réalisé autrement en phase 3 (§ 0, § 11.4) : un seul paramètre `layers=[…]`, couches décrites dans `pysrv_ext_geo.layers` et adaptateur `layers_adapter.py`. Le texte ci-dessous est la proposition initiale.*
 
 **Couches (`layers.py`).** Classes Python sans dépendance au navigateur (testables côté serveur), chacune avec `to_cesium(Cesium)` appelée au `build()` :
 
@@ -276,8 +282,8 @@ Pas d'outil fourni : une page `doc/preparer-les-donnees.md` dans `pysrv_extensio
 | 0 — `pysrv_ext_geo` | **Faite le 06/12/2026**, voir § 11.1. |
 | 1 — Globe minimal | **Faite le 09/12/2026**, voir § 11.2. Démo vérifiée à la main sous Windows (Firefox) le 09/12/2026. |
 | 2 — Dessin | **Faite le 09/12/2026**, voir § 11.3. |
-| 3 — Données | Serveur GeoPackage / MBTiles / dossiers dans `pysrv_ext_geo` ; `layers.py` ; `doc/preparer-les-donnees.md`. |
-| 4 — Finitions | Géocodeur optionnel, bascule 2D/3D, mesure de la taille de l'archive hors ligne avec Cesium. |
+| 3 — Données | **Faite le 10/12/2026**, voir § 11.4. |
+| 4 — Finitions | Géocodeur optionnel (local), bascule 2D/3D, WMS/WMTS, 3D Tiles, KML/CZML, simplification des géométries selon l'échelle, essai du relief quantized-mesh, mesure de la taille de l'archive hors ligne avec Cesium. |
 
 ### 11.1 Phase 0 : ce qui a été fait (06/12/2026)
 
@@ -361,7 +367,55 @@ Particularités de Brython rencontrées :
 
 Recadrage non fait sur la capture Windows du 09/12 (Firefox) : non reproduit sous Chromium, y compris en tapant `8, 12, 9, 13` caractère par caractère ; à revoir si ça se reproduit sans déplacement du globe.
 
+### 11.4 Phase 3 : ce qui a été fait (10/12/2026)
+
+**`pysrv_extension_geo`**
+
+| Fichier | Rôle |
+|---|---|
+| `server/__init__.py` | `register_geopackage(nom, chemin)`, `register_mbtiles`, `serve_directory(nom, dossier, gzip_ext)`, `unregister` ; chemins relatifs au module appelant ; noms `[A-Za-z0-9_-]`. |
+| `server/gpkg.py` | Lecture seule (URI SQLite `mode=ro`, chemins Windows compris). Tables de tuiles : grilles GoogleMapsCompatible / InspireCRS84Quad, niveau XYZ déduit de la largeur de matrice (zoom_level décalé accepté), format détecté (PNG/JPEG/WebP). Tables d'objets : WGS84 (EPSG:4326, OGC:CRS84 — cas Geofabrik) ou Web Mercator converti ; clé primaire et colonnes lues ; objets par emprise (antiméridien : deux requêtes, doublons écartés), filtre `{colonne: [valeurs]}` (NULL compris), limite avec indicateur `truncated` ; valeurs les plus fréquentes d'une colonne. **Plan de requête choisi** : avec un filtre et plus de 20 000 objets dans l'emprise, la table est parcourue d'abord (`CROSS JOIN`), l'index servant de contrôle — routes principales sur 50 km : 5 s → 0,36 s. |
+| `server/spatial_index.py` | Index d'appoint (décision du 10/12) : fichier `<nom>-<empreinte>.sqlite` dans `%LOCALAPPDATA%\pysrv\geo-index` / `~/.cache/pysrv/geo-index` / `PYSRV_GEO_CACHE` ; R-tree par table, construit en tâche de fond par lots (journal WAL, petites transactions), progression consultable ; reconstruit si taille ou date du GeoPackage changent ; garde aussi les valeurs distinctes. |
+| `server/geometry.py` | En-tête GeoPackage (enveloppe 0/4/6/8 doubles, ordre des octets, vide) et WKB ISO (Z, M, ZM ; EWKB toléré) → GeoJSON, coordonnées à 7 décimales ; enveloppe lue ou calculée ; conversions Web Mercator. |
+| `server/mbtiles.py` | MBTiles images (y TMS inversé) ; tuiles vectorielles refusées. |
+| `server/routes.py` | Montées sous `/ext/geo` : `sources`, catalogue, tuiles (tuile transparente si absente, ETag/304), `features` (503 + progression pendant l'indexation), `values`, MBTiles, fichiers (`.terrain` gzippé → `Content-Encoding: gzip`, confinement au dossier). Fonctions synchrones exécutées hors de la boucle du serveur. |
+| `layers.py` | Couches (sans navigateur) : `GeoPackageImagery`, `MBTilesImagery`, `XYZImagery`, `OSMOnline` (en ligne, explicite), `GeoPackageFeatures` (dynamique : `where`, `limit`, `max_view_km`), `GeoJSONFeatures` (une fois), `QuantizedMeshTerrain` ; style (`stroke`, `fill`, `width`, `opacity`, `point_size`), `attribution` ; `view_width_km`. |
+| `layer_manager.py` | Côté GUI : catalogues (partagés), mise en place après construction de la carte, rechargement des objets à chaque fin de déplacement (regroupé 250 ms), réponses périmées ignorées, nouvel essai pendant l'indexation, état par couche (« N objets », « limite atteinte (N) », « vue trop large (X km > Y km) », « indexation N % », « masquée », « erreur : … »). `await window.fetch(...)` fonctionne sous Brython ; la réponse JSON reste un objet JS, passé tel quel à Cesium et Leaflet (pas de conversion coûteuse). |
+| `layer_manager.py` (suite, 10/12) | Chargement sur une zone 1,5 fois la vue (`expand_bbox`, `bbox_contains` dans `layers.py`) : pas de requête tant que la vue reste dans la zone chargée, mêmes réglages et limite non atteinte. Une seule requête en cours par couche ; celle d'une vue dépassée est abandonnée (`AbortController`) — cause des retards et clignotements constatés : 7 couches × plusieurs déplacements pour 6 connexions du navigateur. |
+| `layer_panel.py` | `LayerPanel(carte)` : par couche, interrupteur de visibilité, état, « Réglages » (objets : vue max. en km, limite, filtre par colonne avec les 40 valeurs les plus fréquentes en puces ; images : opacité). |
+| `geofabrik.py` | Couches tirées du catalogue d'un extrait Geofabrik avec des réglages par table (routes principales, bâtiments, eau, voies ferrées, villes…) : `PRESETS`, `add_catalog_layers(carte)` ; `register_demo()` déclare `demos/data/ile-de-france.gpkg` (ou `PYSRV_GEO_DEMO_GPKG`) ; `demos/data/` hors git. |
+| `testing.py` | Fabrique de GeoPackage / MBTiles de test (bibliothèque standard) et `make_demo_gpkg`, partagés par les tests des trois dépôts. |
+| `doc/preparer-les-donnees.md` | Recettes GDAL / QGIS (Geofabrik, découpe, index, reprojection, tuiles, MBTiles, relief) et mesures. |
+
+**`pysrv_extension_cesium`** : `layers_adapter.py` (UrlTemplateImageryProvider avec grille et emprise, GeoJsonDataSource avec points ronds au lieu d'épingles et remplacement sans clignotement, CesiumTerrainProvider, emprise visible par `computeViewRectangle`) ; `CesiumGlobe(layers=…)`, `add_layer`, `remove_layer`, `globe.layers` ; démo `demos/main_donnees_globe.py` et ses tests navigateur. Le fond Natural Earth II est une couche comme les autres (`NaturalEarth`, `globe.base`, paramètre `base`) : interrupteur et opacité dans le panneau, pour qu'il ne teinte pas les couches transparentes.
+
+**`pysrv_extension_leaflet`** : `layers_adapter.py` (L.tileLayer — grille Web Mercator seulement —, L.geoJSON sur canvas dans un volet sous les emprises dessinées) ; `LeafletMap(layers=…, osm_online=True)` (`osm_online=False` et `geocoder=False` : carte hors ligne), `add_layer`, `remove_layer`, `carte.layers` ; propriété JS `leafletMap` de l'élément (tests, débogage) ; zoom fractionnaire (`zoom_snap=0.25`, `zoom_delta=0.5`) pour cadrer aussi finement que le globe ; démo `demos/main_donnees_carte.py` et ses tests navigateur.
+
+**Rangement des démos** (10/12, après essai de Thierry) : chaque démo « données » est dans le dépôt de sa carte et se lance dans l'environnement uv de ce dépôt ; l'environnement de `pysrv_extension_geo` ne contient aucune carte. Le fichier de 1,2 Go reste à un seul endroit (`pysrv_extension_geo/demos/data/`).
+
+**Mesures sur `ile-de-france.gpkg`** (Geofabrik, 1,2 Go, 20 tables sans index, 3,3 M bâtiments, 1 M routes ; poste Linux) : index d'appoint de toutes les tables 48 s (bâtiments 21 s, routes 9 s), cache 300 Mo ; bâtiments d'une vue de 2 km 0,25 s (4 000 objets, 2,5 Mo) ; routes principales sur 50 km 0,36 s ; région entière avec filtre 1,5 s ; valeurs de `fclass` 1,8 s puis instantané.
+
+**Tests**
+
+| Suite | Résultat |
+|---|---|
+| `pysrv_extension_geo` serveur et doctests : décodage de chaque type WKB, enveloppes, catalogue, tables écartées, fichier refusé, tuiles XYZ et niveaux décalés, tuile transparente, ETag, objets par emprise avec index d'appoint, filtre (NULL compris), limite, antiméridien, 503 pendant l'indexation, index reconstruit si le fichier change, valeurs, MBTiles, dossiers (gzip, confinement), chemins relatifs ; **GeoPackage écrit par GDAL** (index standard, table sans index, tuiles GoogleMapsCompatible) | 76 réussis |
+| Navigateur, démos données (GeoPackage façon Geofabrik fabriqué) : couches selon la vue, seuil, limite et seuil réglés dans le panneau, filtre par puces, visibilité, tuiles du fond ; aucune requête extérieure | globe 4 (dépôt Cesium), carte 4 (dépôt Leaflet, environnement sans Cesium) |
+| Navigateur, suites précédentes (géo 1, Leaflet 6, Cesium 14) et fond Natural Earth dans le panneau (Cesium 1) | 22 réussis |
+| Navigateur, déplacements (globe et carte) : petit déplacement sans requête, requêtes d'une vue dépassée abandonnées (réponses retenues par le test) et dernière vue affichée | 4 réussis |
+
+Constats :
+
+- `pysrvgui.fields.Number(style=…)` lève « multiple values for argument 'style' » (`kwargs.get('style')` au lieu de `pop`) : contourné dans le panneau, **à corriger dans pysrvgui**.
+- Le disque de la machine de travail de Claude a saturé pendant la première mesure (journal WAL de 178 Mo pour une seule transaction) : d'où les transactions par lots.
+- SQLite ne peut pas écrire dans un dossier relié où la suppression est interdite (journal) : sans conséquence pour l'appli, mais `pysrv_extension_geo/build/geocache/` contient un essai avorté à supprimer.
+
 ## 12. Points ouverts
 
 - Tests navigateur automatiques sous Windows (exécutés seulement sous Linux ; sous Windows, démo du globe vérifiée à la main le 09/12/2026, types MIME compris).
 - Démo du dessin (`main_globe_emprise.py`) à essayer sous Windows / Firefox.
+- Démos données sur le vrai fichier Île-de-France sous Windows (première ouverture : indexation ≈ 1 min ; cache dans `%LOCALAPPDATA%\pysrv\geo-index`).
+- Cache d'index : pas de nettoyage automatique des fichiers de GeoPackage disparus.
+- Lenteur du globe avec beaucoup d'objets (une entité Cesium par objet, `GeoJsonDataSource`) : à traiter avec la question niveau de détail / échelle / performance.
+- Grandes surfaces (eau, occupation du sol) : 5 000 polygones ≈ 4,7 Mo de GeoJSON ; simplification selon l'échelle en phase 4 si nécessaire.
+- Relief quantized-mesh : chargement écrit, en-têtes testés, jamais essayé avec de vraies tuiles.
