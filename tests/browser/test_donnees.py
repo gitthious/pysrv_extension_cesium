@@ -76,6 +76,10 @@ def test_couches_selon_la_vue(page):
     wait_status(page, 'Routes principales', '10 objets')           # filtre fclass = primary
     wait_status(page, 'Villes', '2 objets')                         # capitale + town, pas le village
     wait_status(page, 'Bâtiments', 'vue trop large')                # seuil 3 km
+    for _ in range(60):                                             # le globe demande ses tuiles quand il dessine
+        if page.tiles:
+            break
+        page.wait_for_timeout(250)
     assert page.tiles, "aucune tuile du fond demandée"
     zoom_paris(page)
     wait_status(page, 'Bâtiments', 'objets')                        # sous le seuil : chargés
@@ -183,6 +187,7 @@ def test_requetes_perimees_abandonnees(watched):
     zoom_paris(page)
     wait_status(page, 'Bâtiments', 'objets')
     held = []
+    start = len(_features(page, 'gis_osm_buildings_a_free'))
     page.route('**/features?*', lambda route: held.append(route))   # serveur « lent » : réponses retenues
     for _ in range(3):                                              # trois déplacements pendant l'attente
         page.evaluate(PAN, 1.5)
@@ -194,8 +199,12 @@ def test_requetes_perimees_abandonnees(watched):
         except Exception:
             pass                                                    # déjà abandonnée par la page
     wait_status(page, 'Bâtiments', 'objet')                         # hors des bâtiments du test : « 0 objet »
+    # Toutes les requêtes parties pendant l'attente, sauf la dernière, ont été abandonnées.
+    # (Leur nombre dépend du regroupement des fins de déplacement : au moins deux.)
+    sent = [url for url, _ in _features(page, 'gis_osm_buildings_a_free')[start:]]
     aborted = [url for url, _ in page.failed if 'gis_osm_buildings_a_free' in url]
-    assert len(aborted) >= 2, page.failed                           # les deux premières vues
+    assert len(sent) >= 2, sent
+    assert aborted == sent[:-1], (sent, page.failed)
     _, bbox = _features(page, 'gis_osm_buildings_a_free')[-1]       # la dernière : vue finale
     center = page.evaluate(CENTER)
     assert bbox[0] < center[0] < bbox[2] and bbox[1] < center[1] < bbox[3]
