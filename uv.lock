@@ -262,6 +262,7 @@ dependencies = [
 requires-dist = [
     { name = "geographiclib" },
     { name = "httpx2", marker = "extra == 'test'" },
+    { name = "mapbox-vector-tile", marker = "extra == 'test'" },
     { name = "playwright", marker = "extra == 'browser'" },
     { name = "pysrvgui", editable = "../pysrvgui" },
     { name = "pytest", marker = "extra == 'test'" },

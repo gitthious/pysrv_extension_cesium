@@ -7,6 +7,8 @@
 *Version 5 — 09/12/2026 — phase 1 réalisée (§ 11.2) : extension `pysrv_extension_cesium` v0.1, globe hors ligne*
 *Version 6 — 09/12/2026 — phase 2 réalisée (§ 11.3) : dessin d'emprise sur le globe ; contrat commun vérifié sur les deux cartes*
 *Version 7 — 10/12/2026 — phase 3 réalisée (§ 11.4) : données locales (GeoPackage, MBTiles, dossiers), index spatial d'appoint, couches communes aux deux cartes chargées selon la vue, panneau de réglage ; décisions du 10/12 (§ 0) ; démos « données » rangées dans les dépôts des cartes*
+*Version 8 — 12/12/2026 — niveaux de détail : principes et mesures (`doc/niveaux-de-detail.md`), architecture par tuiles vectorielles validée (`doc/architecture-niveaux-de-detail.md`) ; nouvelle phase 4 ; décisions du 11 et du 12/12 (§ 0)*
+*Version 9 — 12/12/2026 — étape 4a réalisée (§ 11.5) : tuiles vectorielles de bout en bout, sur la carte et le globe*
 
 ## 0. Décisions (06/12/2026)
 
@@ -25,6 +27,8 @@
 | Index spatial (10/12/2026) | **Index R-tree d'appoint dans un fichier cache à part** pour les tables sans index (extraits Geofabrik) : construit une fois en tâche de fond, reconstruit si le GeoPackage change ; le GeoPackage n'est jamais modifié (lecture seule). Retenu pour la suite. |
 | Objets volumineux (10/12/2026) | Chargés **selon la vue** (zone visible seulement), avec **seuil de largeur de vue**, **filtre d'attribut** et **limite**, tous réglables dans l'interface (`LayerPanel`) : seuils et filtres dépendent trop de l'échelle et des données pour être figés. |
 | Couches (10/12/2026) | Décrites dans `pysrv_ext_geo.layers`, communes aux deux cartes ; un adaptateur par carte. Dossiers servis par nom (`serve_directory('relief', …)` → `/ext/geo/files/relief/`). Tuile absente : tuile transparente. Table non conforme : écartée avec avertissement. |
+| Préparation des données (11/12/2026) | **Révisée** : un outil de préparation est intégré à l'extension (l'« atelier » des niveaux de détail), au lieu de la seule documentation. |
+| Niveaux de détail (12/12/2026) | **Tuiles vectorielles MVT** calculées une fois par jeu de règles et mises en cache (MBTiles), règles de généralisation côté serveur, style côté navigateur ; moteur de rendu JavaScript commun aux deux cartes (canvas) ; règles et style en **TOML**, style selon la **sémantique MapLibre** ; **encodeur MVT maison** ; tuiles de **512 pixels** ; **shapely** en dépendance optionnelle pour l'agrégation. Détail : `doc/architecture-niveaux-de-detail.md`. |
 | Emplacement de cette spec | `pysrv_extension_geo/doc/spec-extension-cesium.md` (copie de travail aussi dans le projet Claude « pysrvgui »). |
 
 ## 1. Objectif
@@ -283,7 +287,8 @@ Pas d'outil fourni : une page `doc/preparer-les-donnees.md` dans `pysrv_extensio
 | 1 — Globe minimal | **Faite le 09/12/2026**, voir § 11.2. Démo vérifiée à la main sous Windows (Firefox) le 09/12/2026. |
 | 2 — Dessin | **Faite le 09/12/2026**, voir § 11.3. |
 | 3 — Données | **Faite le 10/12/2026**, voir § 11.4. |
-| 4 — Finitions | Géocodeur optionnel (local), bascule 2D/3D, WMS/WMTS, 3D Tiles, KML/CZML, simplification des géométries selon l'échelle, essai du relief quantized-mesh, mesure de la taille de l'archive hors ligne avec Cesium. |
+| 4 — Niveaux de détail | **4a faite le 12/12/2026**, voir § 11.5. Tuiles vectorielles et atelier, en étapes : 4a chaîne complète (encodeur MVT, index enrichi du niveau d'apparition, cache MBTiles, moteur de rendu, adaptateurs, règles et style Geofabrik) ; 4a bis atelier minimal (rechargement à chaud, statistiques par tuile) ; 4b fluidité (workers, overzoom, haute résolution, compression) ; 4c agrégation (shapely) ; 4d atelier complet ; 4e étiquettes, échelles rondes, clic sur un objet. Voir `doc/architecture-niveaux-de-detail.md`. |
+| 5 — Finitions | Géocodeur optionnel (local), bascule 2D/3D, WMS/WMTS, 3D Tiles, KML/CZML, essai du relief quantized-mesh, mesure de la taille de l'archive hors ligne avec Cesium. |
 
 ### 11.1 Phase 0 : ce qui a été fait (06/12/2026)
 
@@ -410,12 +415,44 @@ Constats :
 - Le disque de la machine de travail de Claude a saturé pendant la première mesure (journal WAL de 178 Mo pour une seule transaction) : d'où les transactions par lots.
 - SQLite ne peut pas écrire dans un dossier relié où la suppression est interdite (journal) : sans conséquence pour l'appli, mais `pysrv_extension_geo/build/geocache/` contient un essai avorté à supprimer.
 
+### 11.5 Étape 4a : ce qui a été fait (12/12/2026)
+
+Architecture et mesures : `doc/architecture-niveaux-de-detail.md` (§ 7 bis).
+
+**`pysrv_extension_geo`**
+
+| Fichier | Rôle |
+|---|---|
+| `server/vt/geom.py` | Emprise et projection d'une tuile, découpe (Sutherland-Hodgman, Liang-Barsky), arrondi à la grille 4 096, Douglas-Peucker, sens des anneaux ; doctests. |
+| `server/vt/mvt.py` | Encodeur MVT 2.1 maison (bibliothèque standard ; sens des anneaux corrigé, anneaux dégénérés écartés) et décodeur (tests, statistiques). Conformité vérifiée avec `mapbox-vector-tile` (dépendance de test). |
+| `server/vt/rules.py` | Règles TOML : tables logiques, schémas de sources, couches, familles (niveaux, simplification, taille minimale), importance (essentiels) ; conditions `si` (et / ou) ; erreurs situées ; empreintes (tuiles, sélection). |
+| `regles/geofabrik.toml` | Règles Geofabrik commentées : zones, eau, cours d'eau, voies ferrées, routes (7 familles ; ponts et tunnels du réseau principal essentiels dès le niveau 6), bâtiments (dès 14), lieux. |
+| `server/vt/style.py`, `styles/geofabrik.toml` | Style TOML (sémantique MapLibre, passes de dessin ordonnées) → style MapLibre JSON ; vérification contre les règles. |
+| `server/vt/selection.py` | Liaison règles ↔ source (schéma choisi, couches incompatibles écartées avec avertissement) ; index de sélection : R-tree 3D (emprise + niveaux) avec famille et caractère essentiel, construit en tâche de fond, reconstruit si la source ou les règles de sélection changent. |
+| `server/vt/pyramid.py` | Chaîne par tuile (sélection par l'index, essentiels puis familles, limite par priorité ; découpe sautée si l'objet est dans la tuile) ; cache MBTiles par (source, règles) ; calcul unique d'une tuile demandée en même temps. |
+| `server/__init__.py`, `server/routes.py` | `register_vector_tiles(nom, source, rules, style, schema)` (liste de sources acceptée, une seule gérée) ; routes `vt/<nom>/tiles.json`, `style.json`, `{z}/{x}/{y}.mvt` (gzip, `ETag`, cache long avec `?v=`, 204 si vide, 503 pendant l'indexation) ; `static/` (moteur JS, types imposés). |
+| `static/vt/vtrender.js`, `mvt-decoder.js`, `LICENSES.txt` | Moteur de rendu commun : décodage, dessin sur canvas (fill, line, circle, regroupement des objets de même apparence), expressions MapLibre, agrandissement vectoriel au-delà du niveau maximal, haute densité d'écran ; `leafletLayer` (`GridLayer`, fond du style sur le conteneur) et `cesiumProvider`. |
+| `layers.py`, `layer_manager.py` | Couche `VectorTiles` (réglée comme une couche d'images : visibilité, opacité) ; état « indexation N % » tant que l'index se construit, puis chargement du moteur et du style. |
+| `geofabrik.py` | `register_demo_tiles()`. |
+| `testing.py` | Le GeoPackage de démonstration prend les colonnes Geofabrik (`ref`, `bridge`, `tunnel`, `population`, `type`) et des tables d'occupation du sol, d'eau et de voie ferrée. |
+
+**`pysrv_extension_leaflet`**, **`pysrv_extension_cesium`** : `add_imagery` reconnaît les tuiles vectorielles ; démos `main_tuiles_carte.py` et `main_tuiles_globe.py`.
+
+**Tests**
+
+| Suite | Résultat |
+|---|---|
+| `pysrv_extension_geo` serveur et doctests, dont `test_vt.py` (règles et erreurs, empreintes, liaison, index de sélection, niveaux et familles, essentiels, taille minimale, découpe et arrondi, limite par priorité, conformité MVT, sens des anneaux, cache et calcul unique, routes, moteur JS servi) | 116 réussis |
+| Navigateur, tuiles sur la carte (4) et le globe (3) : tuiles demandées avec adresse versionnée, couleur de l'eau dessinée, expressions, visibilité, fond du style | 7 réussis |
+| Navigateur, suites précédentes (géo 1, Leaflet 12, Cesium 21) | 34 réussis |
+
 ## 12. Points ouverts
 
 - Tests navigateur automatiques sous Windows (exécutés seulement sous Linux ; sous Windows, démo du globe vérifiée à la main le 09/12/2026, types MIME compris).
 - Démo du dessin (`main_globe_emprise.py`) à essayer sous Windows / Firefox.
 - Démos données sur le vrai fichier Île-de-France sous Windows (première ouverture : indexation ≈ 1 min ; cache dans `%LOCALAPPDATA%\pysrv\geo-index`).
 - Cache d'index : pas de nettoyage automatique des fichiers de GeoPackage disparus.
-- Lenteur du globe avec beaucoup d'objets (une entité Cesium par objet, `GeoJsonDataSource`) : à traiter avec la question niveau de détail / échelle / performance.
-- Grandes surfaces (eau, occupation du sol) : 5 000 polygones ≈ 4,7 Mo de GeoJSON ; simplification selon l'échelle en phase 4 si nécessaire.
+- Lenteur du globe avec beaucoup d'objets et grandes surfaces : traitées par la phase 4 (tuiles vectorielles dessinées en images ; mesures : `doc/niveaux-de-detail.md` § 8).
+- Plage d'échelles des usages réels et objets à garder justes à toutes les échelles : en réflexion (Thierry, 11/12).
+- Compression des réponses du serveur pysrv (pas de `GZipMiddleware`) : prévue en 4b.
 - Relief quantized-mesh : chargement écrit, en-têtes testés, jamais essayé avec de vraies tuiles.

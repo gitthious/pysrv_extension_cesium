@@ -47,6 +47,16 @@ class CesiumLayers:
 
     def add_imagery(self, layer):
         Cesium = window.Cesium
+        if getattr(layer, 'vector', False):
+            # Tuiles vectorielles : dessinées par le moteur commun (pysrv_ext_geo static/vt/vtrender.js)
+            provider = window.PysrvVT.cesiumProvider(Cesium, {
+                'tiles': layer.url, 'style': layer.style, 'tileSize': layer.tile_size,
+                'zoomOffset': layer.zoom_offset, 'minZoom': layer.min_zoom, 'maxZoom': layer.max_zoom,
+                'attribution': layer.attribution or ''})
+            handle = Cesium.ImageryLayer.new(provider)
+            self.viewer.imageryLayers.add(handle)
+            self.set_imagery(handle, layer)
+            return handle
         if getattr(layer, 'builtin', None) == 'natural_earth':
             # Fond livré avec Cesium (TMS) : toujours sous les autres images
             provider = Cesium.TileMapServiceImageryProvider.fromUrl(

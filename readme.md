@@ -70,6 +70,7 @@ l'Île-de-France), état affiché dans le panneau.
 cd demos && python main_globe_offline.py     # globe hors ligne, vue, emprise saisie
 cd demos && python main_globe_emprise.py     # dessin d'emprise (rectangle, polygone)
 cd demos && python main_donnees_globe.py     # couches d'un extrait Geofabrik (voir ci-dessus)
+cd demos && python main_tuiles_globe.py      # le même extrait en tuiles vectorielles (niveaux de détail)
 python -m pytest                             # tests serveur et doctests
 python -m playwright install chromium        # une fois, avant les tests navigateur
 python -m pytest -m browser                  # tests dans Chromium (WebGL logiciel, réseau extérieur bloqué)
