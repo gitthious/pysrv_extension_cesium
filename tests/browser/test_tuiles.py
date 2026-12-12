@@ -3,9 +3,13 @@ Tuiles vectorielles (démo main_tuiles_globe) : pyramide servie par pysrv_ext_ge
 par le moteur commun (static/vt/vtrender.js) selon le style Geofabrik.
 GeoPackage façon Geofabrik fabriqué pour le test ; réseau extérieur interdit.
 """
+import contextlib
 import os
+import shutil
 
 import pytest
+
+from pysrv_ext_geo.server.vt.style import STYLES_DIR
 
 from pysrv_ext_geo.testing import make_demo_gpkg
 
@@ -20,7 +24,24 @@ def demo_gpkg(tmp_path_factory):
     path = make_demo_gpkg(str(folder / 'demo.gpkg'))
     os.environ['PYSRV_GEO_DEMO_GPKG'] = path
     os.environ['PYSRV_GEO_CACHE'] = str(folder / 'cache')
+    copy = folder / 'style.toml'                                  # style modifiable (rechargement à chaud)
+    shutil.copy(os.path.join(STYLES_DIR, 'geofabrik.toml'), copy)
+    os.environ['PYSRV_GEO_DEMO_STYLE'] = str(copy)
     return path
+
+
+@contextlib.contextmanager
+def edited_style(change):
+    path = os.environ['PYSRV_GEO_DEMO_STYLE']
+    with open(path, encoding='utf-8') as f:
+        original = f.read()
+    try:
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(change(original))
+        yield
+    finally:
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(original)
 
 
 @pytest.fixture
@@ -63,6 +84,10 @@ def install(page):
 def test_tuiles_dessinees_selon_le_style(page):
     install(page)
     wait_tiles(page)
+    for _ in range(100):                                          # une tuile non vide reçue
+        if any(s == 200 for s, u in page.mvt):
+            break
+        page.wait_for_timeout(200)
     ok = [u for s, u in page.mvt if s == 200]
     assert ok and all('?v=' in u for u in ok)                     # adresse versionnée : cache long
     # Une tuile de la Seine (niveau de grille 11) contient la couleur de l'eau
@@ -98,3 +123,22 @@ def test_visibilite_dans_le_panneau(page):
     row(page, 'Île-de-France (tuiles)').locator('input[name=visible]').uncheck()
     page.wait_for_function("""() => document.querySelectorAll('.layer-status')[document.querySelectorAll('.layer-status').length - 1]
                                .textContent.includes('masquée')""", timeout=10000)
+
+
+def test_style_recharge_a_chaud(page):
+    install(page)
+    wait_tiles(page)
+    with edited_style(lambda text: text.replace('fill-color = "#aad3df"', 'fill-color = "#ff0000"', 1)):
+        page.wait_for_function("""() => [...document.querySelectorAll('.layer-status')].some(s =>
+            s.textContent.includes('rechargé'))""", timeout=20000)
+        wait_tiles(page)                                           # nouvelle couche dessinée
+
+
+def test_statistiques_des_tuiles(page):
+    install(page)
+    wait_tiles(page, 4)
+    page.wait_for_timeout(1500)
+    page.locator('.tile-stats-refresh').click()
+    page.wait_for_selector('.tile-stats-layers tr:nth-child(2)', timeout=20000)
+    totals = page.locator('.tile-stats-totals td').all_inner_texts()
+    assert int(totals[1]) > 0

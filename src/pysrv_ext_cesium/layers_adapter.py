@@ -82,6 +82,10 @@ class CesiumLayers:
         handle.alpha = layer.opacity
         self._render()
 
+    def visible_tiles(self, handle):
+        """Tuiles vectorielles affichées (statistiques de l'atelier)."""
+        return window.PysrvVT.visibleTiles(handle, self.viewer)
+
     def remove_imagery(self, handle):
         if self.viewer is not None:
             self.viewer.imageryLayers.remove(handle, True)
