@@ -52,7 +52,7 @@ class CesiumLayers:
             provider = window.PysrvVT.cesiumProvider(Cesium, {
                 'tiles': layer.url, 'style': layer.style, 'tileSize': layer.tile_size,
                 'zoomOffset': layer.zoom_offset, 'minZoom': layer.min_zoom, 'maxZoom': layer.max_zoom,
-                'attribution': layer.attribution or ''})
+                'attribution': layer.attribution or '', 'detail': getattr(layer, 'detail', 2)})
             handle = Cesium.ImageryLayer.new(provider)
             self.viewer.imageryLayers.add(handle)
             self.set_imagery(handle, layer)
@@ -87,6 +87,10 @@ class CesiumLayers:
         return window.PysrvVT.visibleTiles(handle, self.viewer)
 
     def remove_imagery(self, handle):
+        provider = getattr(handle, 'imageryProvider', None)
+        source = getattr(provider, 'pysrvSource', None) if provider else None
+        if source is not None:
+            source.dispose()                   # tuiles vectorielles : cache des workers libéré
         if self.viewer is not None:
             self.viewer.imageryLayers.remove(handle, True)
             self._render()

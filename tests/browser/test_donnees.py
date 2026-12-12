@@ -190,8 +190,12 @@ def test_requetes_perimees_abandonnees(watched):
     start = len(_features(page, 'gis_osm_buildings_a_free'))
     page.route('**/features?*', lambda route: held.append(route))   # serveur « lent » : réponses retenues
     for _ in range(3):                                              # trois déplacements pendant l'attente
+        before = len(held)
         page.evaluate(PAN, 1.5)
-        page.wait_for_timeout(600)
+        for _ in range(50):                                         # attendre la requête du déplacement
+            page.wait_for_timeout(100)                              # (rendu logiciel lent quand la machine
+            if len(held) > before:                                  #  est chargée : délai variable)
+                break
     page.unroute('**/features?*')
     for route in held:
         try:

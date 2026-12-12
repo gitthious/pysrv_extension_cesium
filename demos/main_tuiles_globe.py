@@ -40,4 +40,4 @@ def build():
 
 if __name__ == '__main__':
     from pysrv import run
-    run(port=8001)
+    run(port=8000)
