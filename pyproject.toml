@@ -17,6 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+agregation = ["pysrv-ext-geo[agregation]"]
 test = [
     "pytest",
     "httpx2",        # client de test de starlette (httpx y est déprécié)

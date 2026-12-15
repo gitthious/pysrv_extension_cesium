@@ -5,6 +5,8 @@ CesiumGlobe : tuiles (UrlTemplateImageryProvider), objets (GeoJsonDataSource),
 relief (CesiumTerrainProvider). Rien ne sort de la machine, sauf une couche
 en ligne demandée explicitement (OSMOnline).
 """
+import math
+
 from browser import window
 
 __all__ = ['CesiumLayers']
@@ -27,6 +29,23 @@ class CesiumLayers:
             self.viewer.scene.requestRender()
 
     # --- Vue ---
+
+    def view_zoom(self):
+        """
+        Niveau d'affichage équivalent (convention des cartes : 256 pixels pour le tour de la
+        Terre au niveau 0), estimé à partir de l'altitude de la caméra et de la taille d'un
+        pixel au centre de l'écran (vue verticale) ; None avant le globe.
+        """
+        if self.viewer is None:
+            return None
+        camera = self.viewer.camera
+        carto = camera.positionCartographic
+        height = max(1.0, carto.height)
+        pixels = self.viewer.scene.canvas.clientHeight or 1
+        fovy = getattr(camera.frustum, 'fovy', None) or math.radians(60)
+        meters_px = 2 * height * math.tan(fovy / 2) / pixels
+        circumference = 40075016.686 * max(0.01, math.cos(carto.latitude))
+        return math.log2(circumference / (256 * meters_px))
 
     def view_bbox(self):
         """Emprise visible (x, y) ; None si le globe est vu de trop loin (pas de rectangle)."""

@@ -24,7 +24,7 @@ def build():
     from browser import html, document
     from pysrvgui.layouts import Splitter, Col
     from pysrv_ext_cesium import CesiumGlobe
-    from pysrv_ext_geo import LayerPanel, TileStatsPanel, BoundingBoxInput, VectorTiles, bind_shape
+    from pysrv_ext_geo import LayerPanel, TileStatsPanel, ZoomLevel, BoundingBoxInput, VectorTiles, bind_shape
     from pysrv_ext_geo.geofabrik import TILES
     from pysrvgui.theme import ThemeManager
     ThemeManager().apply()
@@ -35,7 +35,7 @@ def build():
     bind_shape(globe, emprise)
 
     document <= Splitter(
-        Col(emprise, LayerPanel(globe), TileStatsPanel(globe), halign='stretch', style={'height': '100%', 'overflow-y': 'auto'}),
+        Col(ZoomLevel(globe), emprise, LayerPanel(globe), TileStatsPanel(globe), halign='stretch', style={'height': '100%', 'overflow-y': 'auto'}),
         globe, orientation='vertical', initial_size='320px')
 
 if __name__ == '__main__':

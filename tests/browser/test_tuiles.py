@@ -142,3 +142,13 @@ def test_statistiques_des_tuiles(page):
     page.wait_for_selector('.tile-stats-layers tr:nth-child(2)', timeout=20000)
     totals = page.locator('.tile-stats-totals td').all_inner_texts()
     assert int(totals[1]) > 0
+
+
+def test_niveau_affiche(page):
+    install(page)
+    wait_tiles(page)
+    page.wait_for_function("() => (document.querySelector('.zoom-level') || {}).textContent"
+                           "?.includes('tuiles dessinées')", timeout=20000)
+    text = page.locator('.zoom-level').inner_text()
+    level = float(text.split('≈ ')[1].split(' ')[0].replace(',', '.'))
+    assert 9 < level < 13                                  # 60 km d'altitude, vue verticale : ≈ niveau 11
